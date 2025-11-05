@@ -1,11 +1,36 @@
 import { Tabs } from 'expo-router';
-import React from 'react';
+import React,{useState,useEffect} from 'react';
+import {View,Text,StyleSheet} from 'react-native';
 import { TabBarIcon } from '@/components/navigation/TabBarIcon';
 import { Colors } from '@/constants/Colors';
 import { useColorScheme } from '@/hooks/useColorScheme';
+import LottieView from 'lottie-react-native';
 
 export default function TabLayout() {
   const colorScheme = useColorScheme();
+   const [showSplash, setShowSplash] = useState(true);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setShowSplash(false);
+    }, 3000); // duração da animação
+
+    return () => clearTimeout(timer);
+  }, []);
+
+  if (showSplash) {
+    return (
+      <View style={styles.splashContainer}>
+        <LottieView
+          source={require('../assets/animations/list.json')}
+          autoPlay
+          loop={false}
+          style={{ width: 200, height: 200 }}
+        />
+        <Text style={styles.splashText}>Lix</Text>
+      </View>
+    );
+  }
 
   return (
     <Tabs
@@ -48,3 +73,18 @@ export default function TabLayout() {
     </Tabs>
   );
 }
+
+const styles = StyleSheet.create({
+  splashContainer: {
+    flex: 1,
+    backgroundColor: "#fff", // ou qualquer cor de fundo da splash
+    justifyContent: "center",
+    alignItems: "center",
+  },
+    splashText: {
+    marginTop: 20,
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#BB0F0F', 
+  },
+});

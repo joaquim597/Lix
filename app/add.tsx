@@ -1,176 +1,164 @@
-import React, { useState, useEffect,useCallback } from 'react';
-import { ScrollView, View, TextInput, TouchableOpacity, Text, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  ScrollView,
+  View,
+  TextInput,
+  TouchableOpacity,
+  Text,
+  StyleSheet,
+  KeyboardAvoidingView,
+  Platform,
+  Alert,
+} from 'react-native';
 import FlatListPage from '../src/lista';
 import TextInputComponent from '../src/bara';
 import { handlePrint } from '../src/imir';
-import * as SQLite from 'expo-sqlite';
-import { useRouter,useFocusEffect } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
+import { banco } from '../src/database';
 
 const App = () => {
   const [db, setDb] = useState(null);
-  const [data, setData] = useState([{ id: '1', name: '' }]) // Lista vazia inicialmente
-  const [additionalInputs, setAdditionalInputs] = useState(['']); // Array de inputs adicionais
-   const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const [data, setData] = useState([{ id: '1', name: '' }]);
+  const [additionalInputs, setAdditionalInputs] = useState(['']);
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [newName, setNewName] = useState('');
-  const [listName, setListName] = useState(''); // Estado para o nome da lista
+  const [listName, setListName] = useState('');
 
+  const router = useRouter();
 
-  // dentro do componente
-const router = useRouter();
-
-  useEffect(() => {
-    const initDb = async () => {
-      try {
-        const database = await getDatabase();
-        setDb(database);
-        console.log("Banco de dados inicializado com sucesso.");
-        await loadListNames(database);
-      } catch (error) {
-        console.log('Erro ao inicializar o banco de dados:', error);
-      }
-    };
-
-    initDb();
-  }, []);
-
-// Função de reset compartilhada
-const reloadAndReset = async () => {
-  const database = db || await getDatabase();
-  await loadListNames(database);
-
+const reloadAndReset = () => {
   setData([{ id: '1', name: '' }]);
   setAdditionalInputs(['']);
   setNewName('');
   setListName('');
 };
 
-// useFocusEffect: chama reloadAndReset quando a tela entra em foco
-useFocusEffect(
-  useCallback(() => {
-    reloadAndReset();
-  }, [db, refreshTrigger])
-);
 
+  // Quando a tela entra em foco
+  useFocusEffect(
+    useCallback(() => {
+      reloadAndReset();
+    }, [db, refreshTrigger])
+  );
 
-  const getDatabase = async () => {
-    if (!db) {
-      const database = await SQLite.openDatabaseAsync('infinito.db');
-      await database.execAsync('PRAGMA foreign_keys = ON;'); // Habilitando as chaves estrangeiras
-      await createTables(database);
-      return database;
+useEffect(() => {
+  (async () => {
+    const database = await banco();
+    if (!database) {
+      console.log('Erro: banco não inicializado');
+      return;
     }
-    return db;
-  };
+    setDb(database);
 
-
-  const createTables = async (database) => {
     try {
       await database.execAsync(`
-            CREATE TABLE IF NOT EXISTS listas (
-                id INTEGER PRIMARY KEY AUTOINCREMENT, 
-                list_name TEXT NOT NULL
-            );
-        `);
+        CREATE TABLE IF NOT EXISTS listas (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          list_name TEXT NOT NULL
+        );
+      `);
 
       await database.execAsync(`
-            CREATE TABLE IF NOT EXISTS items (
-                id INTEGER PRIMARY KEY AUTOINCREMENT, 
-                name TEXT,
-                list_id INTEGER,
-                FOREIGN KEY (list_id) REFERENCES listas(id) ON DELETE CASCADE
-            );
-        `);
+        CREATE TABLE IF NOT EXISTS items (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT,
+          list_id INTEGER,
+          FOREIGN KEY (list_id) REFERENCES listas(id) ON DELETE CASCADE
+        );
+      `);
 
       console.log('Tabelas criadas ou já existentes');
     } catch (error) {
       console.log('Erro ao criar tabelas:', error);
     }
-  };
-
-  const loadListNames = async (database) => {
-    try {
-      const result = await database.getAllAsync('SELECT * FROM listas;');
-      const listNames = result?.rows?._array || [];
-      console.log('Nomes das listas carregados:', listNames);
-    } catch (error) {
-      console.log('Erro ao carregar os nomes das listas:', error);
-    }
-  };
+  })();
+}, []);
 
 
 
- const handleSubmit = async () => {
-
-    router.push('/');
-  if (!db) {
-    Alert.alert('O banco de dados ainda não foi inicializado');
-    return;
-  }
-
-  try {
-    // Insere o nome da lista na tabela 'listas'
-    await db.runAsync('INSERT INTO listas (list_name) VALUES (?);', [listName]);
-
-    // Recupera o 'list_id' da lista recém-criada
-    const result = await db.getFirstAsync('SELECT id FROM listas ORDER BY id DESC LIMIT 1;');
-    const listId = result?.id;
-
-    if (!listId) {
-      Alert.alert('Erro ao recuperar ID da lista');
+  // Inserção de dados no banco
+  const handleSubmit = async () => {
+    if (!db) {
+      Alert.alert('Banco de dados ainda não foi inicializado');
       return;
     }
 
-    // Salva os itens na tabela 'items'
-    const allData = [...data, ...additionalInputs.filter(input => input).map(name => ({ id: null, name }))];
-    await Promise.all(allData.map(item =>
-      db.runAsync('INSERT INTO items (name, list_id) VALUES (?, ?);', [item.name, listId])
-    ));
+    if (!listName.trim()) {
+      Alert.alert('Digite o nome da lista');
+      return;
+    }
 
-    Alert.alert('Dados salvos no banco SQLite');
+    try {
+      // 1️⃣ Insere o nome da lista
+      await db.runAsync('INSERT INTO listas (list_name) VALUES (?);', [listName]);
 
-    
-       // 🔁 Após salvar, limpa tudo e inicia com um item novo (como handleAdd)
-    const newId = '1';
-    setData([{ id: newId, name: '' }]);
-    setAdditionalInputs(['']);
-    setListName('');
-    setNewName('');
-    setRefreshTrigger(prev => prev + 1);
-      
-   
+      // 2️⃣ Pega o ID da lista recém-criada
+      const result = await db.getFirstAsync('SELECT id FROM listas ORDER BY id DESC LIMIT 1;');
+      const listId = result?.id;
+      if (!listId) throw new Error('Erro ao recuperar o ID da lista');
 
-  } catch (error) {
-    console.log('Erro ao inserir dados:', error);
-    Alert.alert('Erro ao inserir dados');
-  }
-};
+  const allData = [
+  ...data.map(item => ({ name: item.name })), // mantém todos, até vazios
 
+];
 
-  const handleChange = (text, id) => {
+      console.log('Itens que serão salvos:', allData);
+
+      // 4️⃣ Cria um comando SQL com todos os INSERTs
+      if (allData.length > 0) {
+        const inserts = allData
+          .map(
+            item =>
+              `INSERT INTO items (name, list_id) VALUES ('${item.name.replace(/'/g, "''")}', ${listId});`
+          )
+          .join('\n');
+        await db.execAsync(inserts);
+      }
+
+      // 5️⃣ Limpa os estados
+      setData([{ id: '1', name: '' }]);
+      setAdditionalInputs(['']);
+      setListName('');
+      setNewName('');
+
+      Alert.alert('Dados salvos com sucesso!');
+
+      // 6️⃣ Atualiza a tela
+      setTimeout(() => {
+        setRefreshTrigger(prev => prev + 1);
+        router.push('/');
+      }, 300);
+    } catch (error) {
+      console.log('Erro ao inserir dados:', error);
+      Alert.alert('Erro ao inserir dados');
+    }
+  };
+
+  // Atualiza item da lista principal
+  const handleChange = (text: string, id: string) => {
     setData(prevData =>
-      prevData.map(item =>
-        item.id === id ? { ...item, name: text } : item
-      )
+      prevData.map(item => (item.id === id ? { ...item, name: text } : item))
     );
   };
 
+  // Impressão dos dados
   const onPrintPress = () => {
-    handlePrint(data, additionalInputs,listName);
+    handlePrint(data, additionalInputs, listName);
   };
 
+  // Adiciona novo item na lista
   const handleAdd = () => {
-    const newId = (data.length + 1).toString();
+    const newId = Date.now().toString(); 
     setData(prevData => [
       ...prevData,
-      { id: newId, name: newName || `item ${newId}` }
+      { id: newId, name: newName || `item` },
     ]);
-    setAdditionalInputs(prevInputs => [...prevInputs, '']); // Adiciona um novo input
+    setAdditionalInputs(prevInputs => [...prevInputs, '']);
     setNewName('');
-    
-
   };
 
-  const handleAdditionalInputChange = (text, index) => {
+  // Atualiza os TextInputs adicionais
+  const handleAdditionalInputChange = (text: string, index: number) => {
     const newInputs = [...additionalInputs];
     newInputs[index] = text;
     setAdditionalInputs(newInputs);

@@ -1,8 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import { View, Text, Button, Modal, FlatList, TextInput, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
-import * as SQLite from 'expo-sqlite';
+import {
+    View,
+    Text,
+    Modal,
+    TextInput,
+    StyleSheet,
+    TouchableOpacity,
+    ScrollView,
+} from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
+import { banco } from '../src/database';
 import { handlePrintss } from '../src/mix';
 
 interface Dados {
@@ -11,190 +19,154 @@ interface Dados {
 }
 
 const DisplayListsScreen = () => {
-    const [db, setDb] = useState<SQLite.Database | null>(null);
-    const [listNames, setListNames] = useState([]);
+    const [isDbReady, setIsDbReady] = useState(false);
+    const [db, setDb] = useState<any>(null);
+    const [listNames, setListNames] = useState<any[]>([]);
     const [currentListName, setCurrentListName] = useState('');
     const [isModalVisible, setIsModalVisible] = useState(false);
     const [modalData, setModalData] = useState<Dados[]>([]);
-    const [inputs, setInputs] = useState<string[]>([]);
+    const [inputs, setInputs] = useState<{ [key: number]: string }>({});
     const [actionModalVisible, setActionModalVisible] = useState(false);
     const [selectedListId, setSelectedListId] = useState<number | null>(null);
 
-    useEffect(() => {
-        const initDb = async () => {
-            try {
-                const database = await getDatabase();
-                setDb(database);
-                console.log("Banco de dados inicializado com sucesso.");
-                await loadListNames(database);
-            } catch (error) {
-                console.log('Erro ao inicializar o banco de dados:', error);
-            }
-        };
-
-        initDb();
-    }, []); // Adicionando dependências vazias para garantir que seja executado apenas uma vez
-            useFocusEffect(
-                React.useCallback(() => {
-                const reloadData = async () => {
-                if (!db) {
-                    const database = await getDatabase();
-                    setDb(database);
-                    await loadListNames(database);
-                } else {
-                    await loadListNames(db);
-                }
-                };
-
-            reloadData();
-        }, [db])
-        );
-
-
-    const getDatabase = async () => {
-        if (!db) {
-            const database = await SQLite.openDatabaseAsync('infinito.db');
-            await database.execAsync('PRAGMA foreign_keys = ON;'); // Habilitando as chaves estrangeiras
-            await createTables(database);
-            await deleteList(db);
-            return database;
-        }
-        return db;
-    };
-
-    const createTables = async (database) => {
+  useEffect(() => {
+    const initDb = async () => {
         try {
-            await database.execAsync(`
-                CREATE TABLE IF NOT EXISTS listas (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT, 
-                    list_name TEXT NOT NULL
-                );
-            `);
-
-            await database.execAsync(`
-                CREATE TABLE IF NOT EXISTS items (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT, 
-                    name TEXT,
-                    list_id INTEGER,
-                    FOREIGN KEY (list_id) REFERENCES listas(id) ON DELETE CASCADE
-                );
-            `);
-
-            console.log('Tabelas criadas ou já existentes');
+            const database = await banco();
+            setDb(database);
+            await loadListNames(database);
+            setIsDbReady(true); // banco pronto
         } catch (error) {
-            console.log('Erro ao criar tabelas:', error);
+            console.log('Erro ao inicializar o banco:', error);
         }
     };
+    initDb();
+}, []);
 
-    const loadListNames = async (database) => {
+
+    // 🔹 Atualiza dados quando a tela volta ao foco
+  useFocusEffect(
+    React.useCallback(() => {
+        const reloadData = async () => {
+            if (!isDbReady) return;
+            await loadListNames(db);
+        };
+        reloadData();
+    }, [db, isDbReady])
+);
+
+    // 🔹 Carrega todas as listas
+    const loadListNames = async (database: any) => {
         try {
             const result = await database.getAllAsync('SELECT id, list_name FROM listas');
-            console.log('Listas carregadas:', result);  // Adicionar para verificar o retorno
-            setListNames(result);
+            setListNames(result || []);
         } catch (error) {
-            console.log('Erro ao buscar listas:', error);
-            setListNames([]);
+            console.log('Erro ao carregar listas:', error);
         }
     };
 
-    const openModal = async (listId, listName) => {
-        if (!db) {
-            console.log('Banco de dados ainda não está inicializado');
-            return;
-        }
+    // 🔹 Abre o modal e mostra os itens da lista
+   const openModal = async (listId: number, listName: string) => {
+    if (!isDbReady || !db) return;
 
-        try {
-            setCurrentListName(listName);
-            const result = await db.getAllAsync('SELECT * FROM items WHERE list_id = ?', [listId]);
-            setModalData(result);
-            setInputs(new Array(result.length).fill(''));
-            setIsModalVisible(true);
-        } catch (error) {
-            console.log('Erro ao abrir modal:', error);
-            setModalData([]);
-            setInputs([]);
-        }
-    };
+    try {
+        setCurrentListName(listName);
+        const result: Dados[] = await db.getAllAsync(
+            'SELECT * FROM items WHERE list_id = ? ORDER BY id ASC;',
+            [listId]
+        );
+        setModalData(result);
 
+        const newInputs = result.reduce((acc, item) => {
+            acc[item.id] = '';
+            return acc;
+        }, {} as { [key: number]: string });
+        setInputs(newInputs);
+        setIsModalVisible(true);
+    } catch (error) {
+        console.log('Erro ao abrir modal:', error);
+    }
+};
+
+
+    // 🔹 Fecha o modal de itens
     const closeModal = () => {
         setIsModalVisible(false);
-        setCurrentListName('');
         setModalData([]);
-        setInputs([]);
+        setInputs({});
+        setCurrentListName('');
     };
 
-    const openActionModal = (listId) => {
+    // 🔹 Abre o modal de ações (editar/excluir)
+    const openActionModal = (listId: number) => {
         setSelectedListId(listId);
         setActionModalVisible(true);
-    };
-
-    const deleteList = async () => {
-        if (!db || selectedListId === null) return;
-
-        try {
-            // Corrigindo o nome das tabela
-            await db.runAsync('DELETE FROM listas WHERE id = ?;', [selectedListId]);
-            await db.runAsync('DELETE FROM items WHERE list_id = ?;', [selectedListId]);
-
-            // Atualiza a interface removendo a lista excluída
-            setListNames(prevListNames => prevListNames.filter(list => list.id !== selectedListId));
-            setActionModalVisible(false);
-
-            console.log(`Lista com ID: ${selectedListId} excluída com sucesso.`);
-        } catch (error) {
-            console.log('Erro ao excluir a lista:', error);
-        }
-    };
-
-    const editList = () => {
-        console.log(`Editar lista com ID: ${selectedListId}`);
-        setActionModalVisible(false);
     };
 
     const closeActionModal = () => {
         setActionModalVisible(false);
     };
 
-    const handleInputChange = (text: string, index: number) => {
-        const newInputs = [...inputs];
-        newInputs[index] = text;
-        setInputs(newInputs);
+    // 🔹 Exclui a lista e seus itens
+    const deleteList = async () => {
+        if (!db || selectedListId === null) return;
+        try {
+            await db.runAsync('DELETE FROM listas WHERE id = ?', [selectedListId]);
+            await db.runAsync('DELETE FROM items WHERE list_id = ?', [selectedListId]);
+            setListNames(prev => prev.filter(list => list.id !== selectedListId));
+            closeActionModal();
+        } catch (error) {
+            console.log('Erro ao excluir lista:', error);
+        }
     };
 
+    const editList = () => {
+        console.log(`Editar lista ID ${selectedListId}`);
+        closeActionModal();
+    };
+
+    // 🔹 Atualiza os inputs
+    const handleInputChange = (text: string, id: number) => {
+        setInputs(prev => ({
+            ...prev,
+            [id]: text,
+        }));
+    };
+
+    // 🔹 Imprime a lista atual
     const handlePrintPress = () => {
-        handlePrintss(modalData, inputs,currentListName);
+        handlePrintss(modalData, inputs, currentListName);
     };
 
+    // 🔹 Modal principal (itens da lista)
     const renderModal = () => (
-        <Modal
-            animationType="slide"
-            transparent={false}
-            visible={isModalVisible}
-            onRequestClose={closeModal}
-        >
+        <Modal visible={isModalVisible} animationType="slide"  onRequestClose={() => {
+    // Isso é chamado quando o usuário pressiona o botão "voltar" no Android
+    closeModal(); // fecha o modal
+  }}>
             <View style={styles.modalContainer}>
-                <Text style={styles.modalTitle}>{`Itens da Lista: ${currentListName}`}</Text>
+                <Text style={styles.modalTitle}>{currentListName}</Text>
                 <ScrollView style={styles.scrollContainer}>
                     <View style={styles.dataContainer}>
-                        <FlatList
-                            data={modalData}
-                            keyExtractor={item => item.id.toString()}
-                            renderItem={({ item, index }) => (
-                                <View style={styles.itemContainer}>
-                                    <Text style={styles.itemText}>{item.name}</Text>
-                                    <TextInput
-                                        style={styles.input}
-                                        value={inputs[index]}
-                                        onChangeText={text => handleInputChange(text, index)}
-                                    />
-                                </View>
-                            )}
-                        />
+
+                        {modalData.map(item => (
+                            <View key={item.id} style={styles.itemContainer}>
+                                <Text style={styles.itemText}>{item.name}</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    placeholder="Quantidade"
+                                    value={inputs[item.id] || ''}
+                                    onChangeText={text => handleInputChange(text, item.id)}
+                                />
+                            </View>
+                        ))}
                     </View>
                 </ScrollView>
+
                 <TouchableOpacity style={styles.botao} onPress={handlePrintPress}>
                     <Text style={styles.botaoText}>Imprimir</Text>
                 </TouchableOpacity>
+
                 <TouchableOpacity style={styles.botaofet} onPress={closeModal}>
                     <Text style={styles.botaoText}>Fechar</Text>
                 </TouchableOpacity>
@@ -202,6 +174,7 @@ const DisplayListsScreen = () => {
         </Modal>
     );
 
+    // 🔹 Modal de ações (editar/excluir/cancelar)
     const renderActionModal = () => (
         <Modal
             animationType="fade"
@@ -225,6 +198,7 @@ const DisplayListsScreen = () => {
         </Modal>
     );
 
+    // 🔹 Render principal
     return (
         <View style={styles.container}>
             {listNames.length > 0 ? (
@@ -236,7 +210,10 @@ const DisplayListsScreen = () => {
                         >
                             <Text style={styles.listButtonText}>{list_name}</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity onPress={() => openActionModal(id)} style={styles.iconButton}>
+                        <TouchableOpacity
+                            onPress={() => openActionModal(id)}
+                            style={styles.iconButton}
+                        >
                             <Ionicons name="ellipsis-horizontal" size={24} color="black" />
                         </TouchableOpacity>
                     </View>
@@ -250,9 +227,9 @@ const DisplayListsScreen = () => {
     );
 };
 
+export default DisplayListsScreen;
 
-
-
+// 🎨 Estilos
 const styles = StyleSheet.create({
     container: {
         flex: 1,
@@ -362,5 +339,3 @@ const styles = StyleSheet.create({
         textAlign: 'center',
     },
 });
-
-export default DisplayListsScreen;

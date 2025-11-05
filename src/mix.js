@@ -32,7 +32,7 @@ export const handlePrintss = async (dados, inputs,currentListName) => {
           ${dados.map((item, index) => `
             <tr>
               <td>${item.name || 'N/A'}</td>
-              <td>${inputs[index] || 'N/A'}</td>
+              <td>${inputs[item.id] || 'N/A'}</td>
             </tr>
           `).join('')}
         </tbody>
